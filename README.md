@@ -1,84 +1,19 @@
 # Greater Bay Area Travel Choice Recommender
 
-An academic project exploring stated-preference transport choices in the
-Greater Bay Area. The core work is survey-data preparation, choice modelling,
-and Value of Travel Time Savings (VTTS) analysis. A FastAPI interface was added
-after the modelling work as a prototype for trying model outputs.
+![Tests](https://github.com/Anon-tokyo123/Greater-Bay-Area-Travel-Choice-Recommender/actions/workflows/tests.yml/badge.svg)
 
-## Data and privacy
+A Python data-modelling pipeline and FastAPI service for stated-preference cross-border transport analysis in the Greater Bay Area. Includes long-format survey preparation, L1-regularized logistic regression, Value of Travel Time Savings (VTTS) estimation, a deterministic synthetic demo mode, and a 27-case automated `pytest` CI suite.
 
-The survey workbook is restricted by the project supervisor and is not included
-in this repository. Do not commit the workbook, respondent-level data, or other
-restricted materials. The API and analysis require a locally available,
-professor-approved workbook in the expected format. The mode-attribute CSV files
-in `datamode/` describe the choice scenarios and are loaded by the model code.
+## Features
 
-The restricted workbook used for this project contains 1,000 respondent records
-(250 in each of four questionnaire sets). Because the survey data are
-confidential, the underlying records, fitted coefficients, and model performance
-values cannot be shared publicly.
+- **Data & modelling pipeline (`model.py`):** Reshapes scenario attributes (`datamode/`) and survey records into long-format choice sets, standardizes features, fits scenario-specific L1 logistic regression models (`saga`, `C=5`, `max_iter=5000`), and computes VTTS from time/fare coefficient ratios.
+- **REST API (`api.py`):** FastAPI service with Pydantic input validation, lazy data loading, in-memory scenario model caching, and interactive Swagger docs at `/docs`.
+- **Synthetic demo mode:** Runs end-to-end without private survey files (`GBA_DEMO_MODE=1`) and tags responses with `data_source: "synthetic_demo"`.
+- **Automated testing & CI (`tests/test_demo_api.py`):** 27 `pytest` + `TestClient` cases covering endpoints, boundary/negative validation, caching, directional model behavior, and `503` error handling, executed automatically via GitHub Actions.
 
-Set `GBA_SURVEY_PATH` to the local workbook path before starting the API:
+## Quickstart (Demo Mode)
 
-```powershell
-$env:GBA_SURVEY_PATH = "C:\path\to\approved-survey.xlsx"
-```
-
-On macOS/Linux:
-
-```bash
-export GBA_SURVEY_PATH="/path/to/approved-survey.xlsx"
-```
-
-The workbook must contain the `Full` sheet and the survey columns expected by
-`model.py`. If data are unavailable, the API starts without loading it and
-returns a clear service error when a data-dependent endpoint is requested.
-
-### Run without the private workbook
-
-For a local API demonstration, opt into deterministic synthetic data before
-starting the server:
-
-```powershell
-# Windows PowerShell
-$env:GBA_DEMO_MODE = "1"
-uvicorn api:app --reload
-```
-
-```bash
-# macOS/Linux
-GBA_DEMO_MODE=1 uvicorn api:app --reload
-```
-
-Demo responses identify their source as `synthetic_demo` and include an explicit
-notice. The generated records are only for exercising the API; they are not
-derived from, calibrated to, or evidence for the restricted survey results.
-Unset `GBA_DEMO_MODE` to return to private-survey mode.
-
-## Model and interpretation
-
-The analysis expands each reported alternative into chosen/not-chosen rows,
-standardizes the predictors, and fits L1-regularized logistic regression models
-with the `saga` solver (`C=5`, `max_iter=5000`). L1 regularization was used to
-shrink less informative coefficients toward zero and encourage a sparser model.
-VTTS is derived from the ratio of estimated time and fare coefficients.
-
-The current modelling code fits each scenario model on all available records; it
-does not implement a train/test split or cross-validation, and it does not
-calculate out-of-sample accuracy, log-loss, or other validation metrics. These
-should be added before making claims about predictive performance. Results
-depend on the private survey, scenario attributes, model specification, and
-sample size; they should be interpreted as academic estimates, not validated
-travel advice.
-
-`POST /predict_choice` returns a binary model probability for one requested
-mode. Scores from separate mode requests are **not normalized** and may not sum
-to 1. This API is a prototype; it does not provide a calibrated, joint choice
-distribution over all modes.
-
-## Setup
-
-Python 3.10 or newer is recommended.
+Python 3.10+ recommended.
 
 ```bash
 git clone https://github.com/Anon-tokyo123/Greater-Bay-Area-Travel-Choice-Recommender.git
@@ -86,67 +21,100 @@ cd Greater-Bay-Area-Travel-Choice-Recommender
 python -m venv .venv
 ```
 
-Activate the environment:
+Activate the environment, install dependencies, and start the server in demo mode:
 
 ```powershell
 # Windows PowerShell
 .\.venv\Scripts\Activate.ps1
-```
-
-```bash
-# macOS/Linux
-source .venv/bin/activate
-```
-
-Install packages and launch the local server:
-
-```bash
 python -m pip install -r requirements.txt
+$env:GBA_DEMO_MODE = "1"
 uvicorn api:app --reload
 ```
 
+```bash
+# macOS / Linux
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+GBA_DEMO_MODE=1 uvicorn api:app --reload
+```
+
 Open `http://127.0.0.1:8000/docs` for the interactive API documentation.
-The survey data are loaded only when `/vtts` or `/predict_choice` is called.
 
-### Run the automated tests
+## API Endpoints
 
-The pytest suite uses synthetic demo data and does not need the restricted
-workbook:
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/` | Service status and active data source (`synthetic_demo` or `restricted_survey`). |
+| `GET` | `/vtts?purpose=Work` | Estimated VTTS (HKD/hour) by distance tier (`Work` or `Non-Work`). |
+| `POST` | `/predict_choice` | Binary chosen-vs-not-chosen score for one transport mode given trip attributes. |
+
+### Example Request (`POST /predict_choice`)
+
+Query parameters: `purpose=Work`, `distance=Short (50km)`, `mode=HSR`
+
+Supported modes: `Bus/MTR`, `HSR`, `Taxi`, `Private Car`, `eVTOL`.
+
+```json
+{
+  "fare": 120,
+  "in_vehicle_time": 45,
+  "waiting_time": 15,
+  "access_egress_time": 18,
+  "transfer_time": 4,
+  "crowding_level": 0.3,
+  "customs_clearance_time": 15
+}
+```
+
+All numeric attributes must be non-negative and `crowding_level` must be within `[0, 1]`; invalid payloads or query enums return HTTP `422`.
+
+## Automated Tests (`pytest`)
+
+The test suite runs against deterministic synthetic demo data and requires no private files:
 
 ```bash
 python -m pip install -r requirements-dev.txt
-python -m pytest -q
+python -m pytest -v
 ```
 
-GitHub Actions runs the same suite on pushes to `main` or `recommender-*`
-branches and on pull requests targeting `main`.
+### Test Coverage (`tests/test_demo_api.py` — 27 Cases)
 
-## Endpoints
+- **Health & demo metadata:** Verifies `GET /` reports `synthetic_demo` and the demo notice.
+- **VTTS endpoints:** Validates `Work` and `Non-Work` responses across all three distance tiers (`Short (50km)`, `Medium (100km)`, `Long (150km)`) and rejects invalid `purpose` values (`422`).
+- **Transport mode coverage:** Tests `POST /predict_choice` across all 5 supported modes (`Bus/MTR`, `HSR`, `Taxi`, `Private Car`, `eVTOL`).
+- **Boundary value analysis:** Confirms `crowding_level` accepts `0.0` and `1.0` (`200`) and rejects `-0.01` and `1.01` (`422`).
+- **Negative & schema validation:** Parametrized checks rejecting negative values on all 6 numeric trip fields, invalid query enums (`purpose`, `distance`, `mode`), and missing required JSON fields (`422`).
+- **Caching & determinism:** Confirms repeated requests populate/reuse `models_cache` and produce identical scores.
+- **Directional sanity check:** Confirms a substantially higher fare lowers the predicted choice probability.
+- **Missing-workbook resilience:** Verifies that with demo mode disabled and no local workbook present, `GET /` stays healthy (`200`) while `/vtts` and `/predict_choice` return HTTP `503`.
 
-- `GET /` — API status message.
-- `GET /vtts?purpose=Work` — VTTS estimates by distance and time component.
-- `POST /predict_choice?purpose=Work&distance=Short%20(50km)&mode=HSR` — binary
-  chosen-vs-not-chosen score for the supplied alternative attributes.
+GitHub Actions (`.github/workflows/tests.yml`) runs this suite on Python 3.11 for pushes to `main` / `recommender-*` and pull requests targeting `main`.
 
-All numeric travel attributes must be non-negative. Crowding is a proportion
-from 0 to 1.
+## Running with the Restricted Survey Workbook
 
-## Project scope and limitations
+The original 1,000-respondent survey workbook is confidential and excluded from this repository. To run against an approved local workbook containing the expected `Full` sheet, unset `GBA_DEMO_MODE` and set `GBA_SURVEY_PATH`:
 
-- The survey workbook is not published for privacy and project restrictions.
-- The API was developed after the final-year modelling work and is a prototype.
-- Predictions depend on the local restricted data and are not independently
-  reproducible from this repository alone.
-- Long-distance work-trip coverage is limited, as noted in the project analysis.
-- The binary mode scores are not probabilities over a jointly evaluated set of
-  alternatives.
-- Future work: add a multinomial choice model or normalize scores across all
-  modes with softmax so that a scenario returns one joint distribution whose
-  probabilities sum to 1.
-- Future work: evaluate generalization with a respondent-level holdout split or
-  cross-validation, report approved aggregate metrics, and expand API test
-  coverage as the model evolves. Keep all evaluation data and outputs within the
-  restrictions set by the project supervisor.
+```powershell
+# Windows PowerShell
+Remove-Item Env:GBA_DEMO_MODE -ErrorAction SilentlyContinue
+$env:GBA_SURVEY_PATH = "C:\path\to\approved-survey.xlsx"
+uvicorn api:app --reload
+```
+
+```bash
+# macOS / Linux
+unset GBA_DEMO_MODE
+export GBA_SURVEY_PATH="/path/to/approved-survey.xlsx"
+uvicorn api:app --reload
+```
+
+If the workbook is unavailable, the server starts normally and returns HTTP `503` on data-dependent endpoints.
+
+## Scope & Limitations
+
+- **Data confidentiality:** Underlying survey records, fitted coefficients, and empirical performance metrics cannot be published. Demo outputs (`GBA_DEMO_MODE=1`) are strictly synthetic and only exercise the pipeline and API.
+- **Model formulation:** Each scenario model fits on all available records without train/test holdout evaluation. `POST /predict_choice` returns an unnormalized binary score for one requested mode rather than a joint softmax/multinomial probability distribution across all modes.
+- **Planned improvements:** Add a multinomial choice specification (normalized joint mode probabilities) and respondent-level cross-validation while keeping restricted survey outputs private.
 
 ## License
 
